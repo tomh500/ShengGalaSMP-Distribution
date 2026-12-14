@@ -9,12 +9,12 @@ trap 'if [[ -n ${server_pid:-} ]]; then kill "$server_pid" 2>/dev/null || :; fi;
 printf 'Linux: '; . /etc/os-release; echo "$PRETTY_NAME"
 wget --version | head -1
 builder="$src/tools/release.py"
-python3 "$builder" build --output "$root/served/v0.1.0"
+python3 "$builder" build --output "$root/served/v0.1.1"
 python3 "$builder" build --output "$root/rebuild"
-archive="$root/served/v0.1.0/topology-0.1.0.tar.gz"
-cmp "$archive" "$root/rebuild/topology-0.1.0.tar.gz"
+archive="$root/served/v0.1.1/topology-0.1.1.tar.gz"
+cmp "$archive" "$root/rebuild/topology-0.1.1.tar.gz"
 digest=$(sha256sum "$archive" | cut -d' ' -f1)
-cp "$src/bootstrap.sh" "$root/served/v0.1.0/bootstrap.sh"
+cp "$src/bootstrap.sh" "$root/served/v0.1.1/bootstrap.sh"
 openssl req -new -newkey rsa:2048 -x509 -nodes -days 1 -subj /CN=127.0.0.1 \
     -addext subjectAltName=IP:127.0.0.1 -keyout "$root/key" -out "$root/cert" 2>/dev/null
 python3 "$src/tests/tls_server.py" "$root/served" "$root/cert" "$root/key" >"$root/tls.log" 2>&1 &
@@ -23,21 +23,21 @@ printf 'ca_certificate = %s\n' "$root/cert" > "$root/wgetrc"
 export WGETRC="$root/wgetrc"
 url=https://127.0.0.1:9443
 for n in {1..30}; do
-    if wget -q -O "$root/bootstrap.sh" "$url/v0.1.0/bootstrap.sh"; then break; fi
+    if wget -q -O "$root/bootstrap.sh" "$url/v0.1.1/bootstrap.sh"; then break; fi
     sleep 0.2
 done
 cmp "$root/bootstrap.sh" "$src/bootstrap.sh"
 prefix="$root/install"
 other="$root/rejected"
-if bash "$root/bootstrap.sh" "$url" 0.1.0 "$(printf '%064d' 0)" --prefix "$other"; then
+if bash "$root/bootstrap.sh" "$url" 0.1.1 "$(printf '%064d' 0)" --prefix "$other"; then
     echo 'invalid checksum was accepted' >&2
     exit 1
 fi
 test ! -e "$other"
-bash "$root/bootstrap.sh" "$url" 0.1.0 "$digest" --prefix "$prefix"
+bash "$root/bootstrap.sh" "$url" 0.1.1 "$digest" --prefix "$prefix"
 mkdir "$prefix/site-state"
 printf 'preserve me' > "$prefix/site-state/world-fixture"
-bash "$root/bootstrap.sh" "$url" 0.1.0 "$digest" --prefix "$prefix"
+bash "$root/bootstrap.sh" "$url" 0.1.1 "$digest" --prefix "$prefix"
 test "$(cat "$prefix/site-state/world-fixture")" = 'preserve me'
 echo 'PASS deterministic archive, HTTPS bootstrap, digest rejection, rerun preserves state'
 
