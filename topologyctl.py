@@ -31,7 +31,11 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def load(path):
-    nodes = json.loads(path.read_text(encoding="utf-8"))["nodes"]
+    topology = json.loads(path.read_text(encoding="utf-8"))
+    nodes = topology["nodes"]
+    require_vault = topology.get("require_master_vault", False)
+    if not isinstance(require_vault, bool):
+        raise ValueError("require_master_vault must be a boolean")
     for name, node in nodes.items():
         if not NODE_ID.fullmatch(name):
             raise ValueError(f"Invalid node identifier: {name}")
@@ -41,6 +45,16 @@ def load(path):
             raise ValueError(f"Invalid service scope for {name}")
         if "java" in node and node["java"]["stop"] not in {"stop", "end"}:
             raise ValueError(f"Invalid Java console stop command for {name}")
+        java = node.get("java", {})
+        vault = java.get("vault")
+        if require_vault and node.get("enabled", True) and java.get("stop") == "stop" and vault is None:
+            raise ValueError(f"MasterVault artifact checks are required for {name}")
+        if vault is not None and (
+            java.get("stop") != "stop" or "unit" not in node or not isinstance(vault, dict)
+            or not isinstance(vault.get("preflight"), str) or not Path(vault["preflight"]).is_absolute()
+            or any(not isinstance(vault.get(key), str) or not re.fullmatch(r"[0-9a-f]{64}", vault[key]) for key in ("vault_sha256", "adapter_sha256"))
+        ):
+            raise ValueError(f"Invalid MasterVault artifact policy for {name}")
         unknown = (set(node.get("depends", [])) | set(node.get("stop_before", []))) - nodes.keys()
         if unknown:
             raise ValueError(f"{name} has unknown dependencies: {', '.join(sorted(unknown))}")
@@ -117,17 +131,19 @@ def minecraft_status(probe):
             return isinstance(data.get("version"), dict) and isinstance(data.get("players"), dict)
 
 
-def mastergal_logs(probe, nodes):
-    upstream = nodes[probe["node"]]
+def invocation_log(upstream):
     invocation = unit_call(upstream, "show", "--property=InvocationID", "--value").stdout.strip()
     if not re.fullmatch(r"[a-f0-9]{32}", invocation) or invocation == "0" * 32:
-        return False
+        return ""
     logs = run(["journalctl", "--no-pager", "-o", "cat", f"_SYSTEMD_INVOCATION_ID={invocation}"])
+    return logs.stdout if logs.returncode == 0 else ""
+
+
+def mastergal_logs(probe, nodes):
+    log = invocation_log(nodes[probe["node"]])
     plugin = re.escape(probe["plugin"])
-    if logs.returncode:
-        return False
-    seen = re.search(rf"(?im)(Enabled plugin {plugin}\b|\[{plugin}\] Enabling {plugin}\b)", logs.stdout)
-    failed = re.search(rf"(?im)(Error occurred while enabling {plugin}\b|\[{plugin}\] (?:Disabling|Exception)\b|Exception enabling plugin {plugin}\b)", logs.stdout)
+    seen = re.search(rf"(?im)(Enabled plugin {plugin}\b|\[{plugin}\] Enabling {plugin}\b)", log)
+    failed = re.search(rf"(?im)(Error occurred while enabling {plugin}\b|\[{plugin}\] (?:Disabling|Exception)\b|Exception enabling plugin {plugin}\b)", log)
     return bool(seen and not failed)
 
 
@@ -181,6 +197,8 @@ def health(name, nodes):
         elif state != "active":
             return state
     try:
+        if node.get("java", {}).get("vault") and "MasterVault is the active Vault economy provider" not in invocation_log(node):
+            return "unready"
         if all(check(probe, nodes) for probe in node.get("probes", [])):
             return "ready"
     except (OSError, ValueError, subprocess.TimeoutExpired):
@@ -264,6 +282,13 @@ def prepare_java(node):
         raise ValueError(f"Missing server JAR: {jar}")
     if java["stop"] == "stop" and not (root / "eula.txt").is_file():
         raise ValueError(f"Missing Minecraft EULA acknowledgement: {root / 'eula.txt'}")
+    if vault := java.get("vault"):
+        verification = run([
+            sys.executable, vault["preflight"], str(root / "plugins"),
+            "--vault", vault["vault_sha256"], "--adapter", vault["adapter_sha256"],
+        ])
+        if verification.returncode != 0:
+            raise ValueError(f"Vault preflight rejected {root}: {verification.stderr.strip()}")
     return root, java, jar
 
 

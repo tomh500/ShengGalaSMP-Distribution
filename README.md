@@ -6,11 +6,11 @@
 
 ## 安装总装脚本
 
-Linux 需要 Bash、GNU wget/coreutils、Python 3.12+。运行服务需要 systemd 用户会话和对应 JDK。将命令中的地址和两个摘要替换成审核通过的发布信息。发布者把 `bootstrap.sh` 和 `topology-0.1.0.tar.gz` 放到版本目录，并独立提供两份 SHA-256。
+Linux 需要 Bash、GNU wget/coreutils、Python 3.12+。运行服务需要 systemd 用户会话和对应 JDK。将命令中的地址和两个摘要替换成审核通过的发布信息。发布者把 `bootstrap.sh` 和 `topology-0.1.1.tar.gz` 放到版本目录，并独立提供两份 SHA-256。
 
 ```bash
 base=https://downloads.example.org/group-server
-version=0.1.0
+version=0.1.1
 wget --https-only -O bootstrap.sh "$base/v$version/bootstrap.sh" &&
     printf '%s  %s\n' '<可信 bootstrap.sh SHA-256>' bootstrap.sh | sha256sum --strict -c - &&
     bash bootstrap.sh "$base" "$version" '<可信 tar.gz SHA-256>'
